@@ -1,0 +1,4 @@
+type: custom:techathome-room-view
+area_id: escritorio
+grid_options:
+  columns: full
