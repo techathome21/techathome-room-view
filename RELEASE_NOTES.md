@@ -4,4 +4,4 @@ PT: Toque prolongado em entidades light abre More Info nativo para brilho, cor e
 
 EN: Long press on light tiles opens native More Info. Tap toggles; switch behavior unchanged. No YAML migration.
 
-Integrator reported all proposed HT01–HT13 tests positive on 2026-12-15. Release CI/HACS and asset verification required before publishing stable. Roll back to v1.0.0 if necessary.
+Integrator reported HT01–HT13 as positive on 2026-12-15. Syntax, unit regression and isolated Chrome gesture tests passed before promotion. CI/HACS is validated again on the definitive tag. Roll back to v1.0.0 if necessary.
