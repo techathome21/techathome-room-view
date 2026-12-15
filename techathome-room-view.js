@@ -1,9 +1,9 @@
-/* Tech@Home Adaptive Room View — 1.0.1-rc.1
+/* Tech@Home Adaptive Room View — 1.0.1
  * Independent of the production Room Card 2.2.3.
  * SPDX-License-Identifier: MIT
  */
 (() => {
-const VERSION = '1.0.1-rc.1';
+const VERSION = '1.0.1';
 const esc = v => String(v ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const domain = id => id.split('.')[0];
 const available = s => !!s && !['unknown','unavailable'].includes(s.state);
