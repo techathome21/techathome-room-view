@@ -1,9 +1,9 @@
-/* Tech@Home Adaptive Room View — 1.0.0
+/* Tech@Home Adaptive Room View — 1.0.1-rc.1
  * Independent of the production Room Card 2.2.3.
  * SPDX-License-Identifier: MIT
  */
 (() => {
-const VERSION = '1.0.0';
+const VERSION = '1.0.1-rc.1';
 const esc = v => String(v ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const domain = id => id.split('.')[0];
 const available = s => !!s && !['unknown','unavailable'].includes(s.state);
@@ -68,6 +68,14 @@ function targetStep(s,direction){
   return Math.min(a.max_temp,Math.max(a.min_temp,n));
 }
 const formatTemp=(n,unit)=>numeric(n)?n.toLocaleString('pt-PT',{minimumFractionDigits:1,maximumFractionDigits:1})+(unit?' '+unit:''):'—';
+// Pointer gestures are scoped to light tiles; native keyboard activation is preserved.
+const HOLD_MS=500, HOLD_MOVE=10;
+function lightHoldTarget(e){
+  const b=e.target?.closest?.('button[data-action="toggle"][data-id^="light."]');
+  return b&&!b.disabled?b:null;
+}
+function holdMoved(g,e){return Math.hypot(e.clientX-g.x,e.clientY-g.y)>HOLD_MOVE;}
+function holdMatches(g,e){return g&&g.pointerId===e.pointerId;}
 class TechAtHomeAdaptiveRoomView extends HTMLElement {
   constructor(){super();this.attachShadow({mode:'open'});this._generation=0;this._pending=new Set();this._last='';}
   static getStubConfig(){return {area_id:''};}
@@ -75,7 +83,7 @@ class TechAtHomeAdaptiveRoomView extends HTMLElement {
   setConfig(c){if(!c||typeof c.area_id!=='string')throw Error('Define area_id');this._config={...c};this._render();}
   set hass(h){const changed=this._hass?.connection!==h.connection;this._hass=h;if(this.isConnected&&(changed||!this._reg&&!this._loading))this._connect();this._render();}
   connectedCallback(){if(this._hass)this._connect();}
-  disconnectedCallback(){this._generation++;this._loading=false;this._reg=null;clearTimeout(this._refreshTimer);for(const off of this._off||[])off();this._off=[];}
+  disconnectedCallback(){this._clearLightHold();this._generation++;this._loading=false;this._reg=null;clearTimeout(this._refreshTimer);for(const off of this._off||[])off();this._off=[];}
   async _connect(){
     const gen=++this._generation;for(const off of this._off||[])off();this._off=[];this._reg=null;this._loading=true;
     const h=this._hass;
@@ -93,6 +101,46 @@ class TechAtHomeAdaptiveRoomView extends HTMLElement {
       this._reg={areas,devices,entities,labels};this._error='';
     }catch(e){if(gen!==this._generation||request!==this._request)return;this._reg=null;this._error='Não foi possível consultar os registos do Home Assistant.';}
     this._loading=false;this._render();
+  }
+  _clearLightHold(){
+    if(this._hold)clearTimeout(this._hold.timer);
+    this._hold=null;
+  }
+  _bindLightHold(){
+    const root=this.shadowRoot;
+    root.addEventListener('pointerdown',e=>{
+      if(!e.isPrimary||e.button!==0){if(this._hold){this._hold.cancelled=true;clearTimeout(this._hold.timer);}return;}
+      this._clearLightHold();
+      const b=lightHoldTarget(e);if(!b)return;
+      const g={pointerId:e.pointerId,id:b.dataset.id,x:e.clientX,y:e.clientY,button:b,cancelled:false,fired:false};
+      this._hold=g;
+      // Capture on the stable root child, not on a tile that can be replaced by a HA update.
+      try{root.querySelector('ha-card').setPointerCapture(e.pointerId);}catch(_){}
+      g.timer=setTimeout(()=>{
+        if(this._hold!==g||g.cancelled||!this.isConnected)return;
+        const current=[...root.querySelectorAll('button[data-action="toggle"]')].find(x=>x.dataset.id===g.id&&!x.disabled);
+        if(!current){g.cancelled=true;return;}
+        g.fired=true;
+        this._act(g.id,'more');
+      },HOLD_MS);
+    });
+    root.addEventListener('pointermove',e=>{
+      const g=this._hold;if(holdMatches(g,e)&&holdMoved(g,e)){g.cancelled=true;clearTimeout(g.timer);}
+    });
+    root.addEventListener('pointercancel',e=>{if(holdMatches(this._hold,e)){this._clearLightHold();}});
+    root.addEventListener('lostpointercapture',e=>{if(holdMatches(this._hold,e)){this._clearLightHold();}});
+    root.addEventListener('pointerup',e=>{
+      const g=this._hold;if(!holdMatches(g,e))return;
+      clearTimeout(g.timer);this._hold=null;
+      // Captured pointer clicks are retargeted to ha-card. Do not rely on native click for a light tap.
+      this._suppressLightClick={id:g.id,until:performance.now()+800};
+      if(!g.cancelled&&!g.fired&&!holdMoved(g,e))this._act(g.id,'toggle');
+    });
+    root.addEventListener('contextmenu',e=>{if(lightHoldTarget(e)||this._hold)e.preventDefault();});
+    root.addEventListener('keydown',e=>{
+      const b=lightHoldTarget(e);
+      if(b&&(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10'))){e.preventDefault();if(!e.repeat)this._act(b.dataset.id,'more');}
+    });
   }
   _more(id){this.dispatchEvent(new CustomEvent('hass-more-info',{detail:{entityId:id},bubbles:true,composed:true}));}
   async _act(id,action){
@@ -170,8 +218,14 @@ class TechAtHomeAdaptiveRoomView extends HTMLElement {
     if(this._commandError)html+='<div class="notice error" role="alert">'+esc(this._commandError)+'</div>';
     if(html===this._last)return;this._last=html;
     if(!this.shadowRoot.querySelector('ha-card')){
-      this.shadowRoot.innerHTML='<style>:host{display:block;color:var(--primary-text-color);--room-amber:#ffca76;--room-blue:#63baff;--room-edge:rgba(160,160,160,.19)} ha-card{container-type:inline-size;box-sizing:border-box;padding:20px 16px 16px;border-radius:24px;background:var(--techathome-room-background,rgba(28,30,34,.68));backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);color:var(--primary-text-color,#fff);border:1px solid var(--room-edge);box-shadow:0 10px 32px rgba(0,0,0,.13)} header{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:8px 0 22px;text-align:center}header ha-icon{--mdc-icon-size:32px;opacity:.72}h1{font-size:clamp(19px,5vw,25px);margin:0;text-transform:uppercase;font-weight:600;letter-spacing:.085em;overflow-wrap:anywhere;max-width:100%} section{border-top:1px solid var(--room-edge);padding:18px 0 8px}section:last-child{padding-bottom:0}.heading,.line,.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.heading{margin-bottom:13px}.heading h2{flex:1;font-size:12px;letter-spacing:.11em;margin:0;font-weight:650}.heading>ha-icon{--mdc-icon-size:20px;opacity:.85}.heading>small{font-variant-numeric:tabular-nums}.heading>button{font-size:11px;padding:0 11px;min-height:44px;border-radius:20px} small{font-size:11px;opacity:.76;line-height:1.35}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:9px;margin-bottom:20px} button{box-sizing:border-box;font:inherit;color:inherit;background:rgba(160,160,160,.075);border:1px solid var(--room-edge);border-radius:14px;min-height:44px;padding:9px;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background .16s,border-color .16s,box-shadow .16s}button:disabled{opacity:.42;cursor:default}button:focus-visible{outline:2px solid currentColor;outline-offset:2px} .tile,.metric{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;min-height:86px;overflow-wrap:anywhere;min-width:0;text-align:center}.tile>span{font-size:12px;line-height:1.35}.tile>ha-icon{--mdc-icon-size:26px;opacity:.72}.metric{min-height:90px;gap:4px}.metric>strong{font-size:21px;font-weight:550;font-variant-numeric:tabular-nums}.metric>ha-icon{--mdc-icon-size:20px;opacity:.7}.metric>small{letter-spacing:.025em} .amber{color:var(--room-amber);border-color:rgba(255,185,75,.48);background:linear-gradient(145deg,rgba(255,172,46,.17),rgba(255,172,46,.055));box-shadow:inset 0 0 14px rgba(255,172,46,.04)}.tile.amber>ha-icon{opacity:1;filter:drop-shadow(0 0 6px rgba(255,183,64,.28))}.blue{color:var(--room-blue);background:rgba(65,150,240,.075);border-color:rgba(99,186,255,.25)} .row{padding:10px 0;border-bottom:1px solid var(--room-edge)}.row:last-child{border-bottom:0}.line{flex-wrap:nowrap}.line .name{flex:1}.line>small{text-align:right;flex-shrink:0;max-width:45%;font-variant-numeric:tabular-nums}.name{display:flex;align-items:center;gap:10px;text-align:left;background:transparent;border:0;padding:4px;width:100%;min-width:0}.name span{flex:1;overflow-wrap:anywhere;font-size:13px}.name small{display:block;margin-top:4px}.name>strong{font-size:17px;font-weight:550;white-space:nowrap;font-variant-numeric:tabular-nums}.actions{justify-content:flex-end;margin-top:8px;gap:5px}.actions button{min-width:44px;padding:8px;border-radius:10px}.actions ha-icon{--mdc-icon-size:20px} progress{appearance:none;-webkit-appearance:none;width:100%;height:6px;accent-color:var(--room-blue);display:block;margin:7px 0;border:0;border-radius:10px;overflow:hidden;background:rgba(160,160,160,.18)}progress::-webkit-progress-bar{background:rgba(160,160,160,.18);border-radius:10px}progress::-webkit-progress-value{background:linear-gradient(90deg,#398ad8,var(--room-blue));border-radius:10px}progress::-moz-progress-bar{background:var(--room-blue);border-radius:10px} .notice{padding:12px;opacity:.85}.error{color:#ff8585}.climate{border:1px solid var(--room-edge);border-radius:14px;padding:6px 10px;margin-bottom:8px}.climate:last-child{border-bottom:1px solid var(--room-edge);margin-bottom:0}.climate.amber{border-color:rgba(255,185,75,.48)}.climate.blue{border-color:rgba(99,186,255,.25)}ha-icon{flex-shrink:0} @container (max-width:280px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.heading{gap:6px}} @container (min-width:520px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}header{flex-direction:row;gap:12px}.tile{min-height:94px}} @media(prefers-reduced-motion:reduce){button{transition:none}}ha-card{background:var(--techathome-room-background,rgba(28,30,34,.43));padding:22px 18px 18px}header{flex-direction:column!important;gap:8px;padding:4px 0 17px}header ha-icon{--mdc-icon-size:28px;opacity:.65}h1{font-weight:450;letter-spacing:.11em;font-size:22px}.metrics{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:10px;margin-bottom:20px}.ambient{display:flex;flex-direction:column;align-items:center;gap:5px;border:0;background:transparent;padding:4px 12px}.ambient strong{font-size:38px;line-height:1.15;font-weight:350;letter-spacing:-.04em;font-variant-numeric:tabular-nums}.ambient small{font-size:12px}.metric{min-height:64px;background:transparent;border:0}.metric strong{font-size:18px}.tile{min-height:94px}.tile>ha-icon{--mdc-icon-size:30px}.grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,104px),1fr))}.heading>.power{width:44px;height:44px;padding:0;display:grid;place-items:center;border-radius:50%;color:var(--room-amber)}.cover-panel{border:1px solid var(--room-edge);border-radius:15px;padding:10px 12px;margin-bottom:8px;background:rgba(160,160,160,.035)}.cover-panel:last-child{border-bottom:1px solid var(--room-edge)}.cover-panel .actions{margin-top:10px}.cover-panel progress{margin:4px 0 8px}.climate{padding:10px 12px}.climate.idle{color:#d9bd83;background:rgba(205,174,103,.055);border-color:rgba(205,174,103,.24)}.setpoint{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:8px;align-items:center;margin-top:8px;text-align:center}.setpoint.read-only{display:block}.setpoint>div{display:grid;gap:3px}.setpoint strong{font-size:26px;font-weight:450;font-variant-numeric:tabular-nums}.setpoint small{font-size:10px}.setpoint button{width:44px;padding:0;display:grid;place-items:center;border-radius:50%}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}section{padding:17px 0 9px}.row{border-bottom:0}.heading h2{font-weight:550}.name>span{font-size:14px}</style><ha-card><div id="body"></div></ha-card>';
-      this.shadowRoot.addEventListener('click',e=>{const b=e.target.closest('button[data-action]');if(b&&!b.disabled)this._act(b.dataset.id,b.dataset.action);});
+      this.shadowRoot.innerHTML='<style>:host{display:block;color:var(--primary-text-color);--room-amber:#ffca76;--room-blue:#63baff;--room-edge:rgba(160,160,160,.19)} ha-card{container-type:inline-size;box-sizing:border-box;padding:20px 16px 16px;border-radius:24px;background:var(--techathome-room-background,rgba(28,30,34,.68));backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);color:var(--primary-text-color,#fff);border:1px solid var(--room-edge);box-shadow:0 10px 32px rgba(0,0,0,.13)} header{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:8px 0 22px;text-align:center}header ha-icon{--mdc-icon-size:32px;opacity:.72}h1{font-size:clamp(19px,5vw,25px);margin:0;text-transform:uppercase;font-weight:600;letter-spacing:.085em;overflow-wrap:anywhere;max-width:100%} section{border-top:1px solid var(--room-edge);padding:18px 0 8px}section:last-child{padding-bottom:0}.heading,.line,.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.heading{margin-bottom:13px}.heading h2{flex:1;font-size:12px;letter-spacing:.11em;margin:0;font-weight:650}.heading>ha-icon{--mdc-icon-size:20px;opacity:.85}.heading>small{font-variant-numeric:tabular-nums}.heading>button{font-size:11px;padding:0 11px;min-height:44px;border-radius:20px} small{font-size:11px;opacity:.76;line-height:1.35}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:9px;margin-bottom:20px} button{box-sizing:border-box;font:inherit;color:inherit;background:rgba(160,160,160,.075);border:1px solid var(--room-edge);border-radius:14px;min-height:44px;padding:9px;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background .16s,border-color .16s,box-shadow .16s}button:disabled{opacity:.42;cursor:default}button:focus-visible{outline:2px solid currentColor;outline-offset:2px} .tile,.metric{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;min-height:86px;overflow-wrap:anywhere;min-width:0;text-align:center}.tile>span{font-size:12px;line-height:1.35}.tile>ha-icon{--mdc-icon-size:26px;opacity:.72}.metric{min-height:90px;gap:4px}.metric>strong{font-size:21px;font-weight:550;font-variant-numeric:tabular-nums}.metric>ha-icon{--mdc-icon-size:20px;opacity:.7}.metric>small{letter-spacing:.025em} .amber{color:var(--room-amber);border-color:rgba(255,185,75,.48);background:linear-gradient(145deg,rgba(255,172,46,.17),rgba(255,172,46,.055));box-shadow:inset 0 0 14px rgba(255,172,46,.04)}.tile.amber>ha-icon{opacity:1;filter:drop-shadow(0 0 6px rgba(255,183,64,.28))}.blue{color:var(--room-blue);background:rgba(65,150,240,.075);border-color:rgba(99,186,255,.25)} .row{padding:10px 0;border-bottom:1px solid var(--room-edge)}.row:last-child{border-bottom:0}.line{flex-wrap:nowrap}.line .name{flex:1}.line>small{text-align:right;flex-shrink:0;max-width:45%;font-variant-numeric:tabular-nums}.name{display:flex;align-items:center;gap:10px;text-align:left;background:transparent;border:0;padding:4px;width:100%;min-width:0}.name span{flex:1;overflow-wrap:anywhere;font-size:13px}.name small{display:block;margin-top:4px}.name>strong{font-size:17px;font-weight:550;white-space:nowrap;font-variant-numeric:tabular-nums}.actions{justify-content:flex-end;margin-top:8px;gap:5px}.actions button{min-width:44px;padding:8px;border-radius:10px}.actions ha-icon{--mdc-icon-size:20px} progress{appearance:none;-webkit-appearance:none;width:100%;height:6px;accent-color:var(--room-blue);display:block;margin:7px 0;border:0;border-radius:10px;overflow:hidden;background:rgba(160,160,160,.18)}progress::-webkit-progress-bar{background:rgba(160,160,160,.18);border-radius:10px}progress::-webkit-progress-value{background:linear-gradient(90deg,#398ad8,var(--room-blue));border-radius:10px}progress::-moz-progress-bar{background:var(--room-blue);border-radius:10px} .notice{padding:12px;opacity:.85}.error{color:#ff8585}.climate{border:1px solid var(--room-edge);border-radius:14px;padding:6px 10px;margin-bottom:8px}.climate:last-child{border-bottom:1px solid var(--room-edge);margin-bottom:0}.climate.amber{border-color:rgba(255,185,75,.48)}.climate.blue{border-color:rgba(99,186,255,.25)}ha-icon{flex-shrink:0} @container (max-width:280px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.heading{gap:6px}} @container (min-width:520px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}header{flex-direction:row;gap:12px}.tile{min-height:94px}} @media(prefers-reduced-motion:reduce){button{transition:none}}ha-card{background:var(--techathome-room-background,rgba(28,30,34,.43));padding:22px 18px 18px}header{flex-direction:column!important;gap:8px;padding:4px 0 17px}header ha-icon{--mdc-icon-size:28px;opacity:.65}h1{font-weight:450;letter-spacing:.11em;font-size:22px}.metrics{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:10px;margin-bottom:20px}.ambient{display:flex;flex-direction:column;align-items:center;gap:5px;border:0;background:transparent;padding:4px 12px}.ambient strong{font-size:38px;line-height:1.15;font-weight:350;letter-spacing:-.04em;font-variant-numeric:tabular-nums}.ambient small{font-size:12px}.metric{min-height:64px;background:transparent;border:0}.metric strong{font-size:18px}.tile{min-height:94px}.tile>ha-icon{--mdc-icon-size:30px}.grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,104px),1fr))}.heading>.power{width:44px;height:44px;padding:0;display:grid;place-items:center;border-radius:50%;color:var(--room-amber)}.cover-panel{border:1px solid var(--room-edge);border-radius:15px;padding:10px 12px;margin-bottom:8px;background:rgba(160,160,160,.035)}.cover-panel:last-child{border-bottom:1px solid var(--room-edge)}.cover-panel .actions{margin-top:10px}.cover-panel progress{margin:4px 0 8px}.climate{padding:10px 12px}.climate.idle{color:#d9bd83;background:rgba(205,174,103,.055);border-color:rgba(205,174,103,.24)}.setpoint{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:8px;align-items:center;margin-top:8px;text-align:center}.setpoint.read-only{display:block}.setpoint>div{display:grid;gap:3px}.setpoint strong{font-size:26px;font-weight:450;font-variant-numeric:tabular-nums}.setpoint small{font-size:10px}.setpoint button{width:44px;padding:0;display:grid;place-items:center;border-radius:50%}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}section{padding:17px 0 9px}.row{border-bottom:0}.heading h2{font-weight:550}.name>span{font-size:14px}button[data-action="toggle"][data-id^="light."]{touch-action:pan-y;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}</style><ha-card><div id="body"></div></ha-card>';
+      this._bindLightHold();
+      this.shadowRoot.addEventListener('click',e=>{
+        const b=e.target.closest('button[data-action]');if(!b||b.disabled)return;
+        const g=this._suppressLightClick;
+        if(lightHoldTarget(e)&&e.detail!==0&&g?.id===b.dataset.id&&performance.now()<g.until)return;
+        this._act(b.dataset.id,b.dataset.action);
+      });
     }
     const body=this.shadowRoot.querySelector('#body');const focused=this.shadowRoot.activeElement;const key=focused?.dataset?.id,action=focused?.dataset?.action;
     body.innerHTML=html;
