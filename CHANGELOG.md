@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1 — 2026-12-15
+
+- Native More Info on light tile hold (500 ms), without extra toggle; movement cancels hold.
+- Existing switch behavior, discovery, YAML and visual editor preserved.
+- HT01–HT13 accepted by integrator; eight synthetic helper assertions passed in development. Release CI pending at preparation.
+
 ## 1.0.0 — 2026-12-15
 
 - Integrator confirmed real HACS install, rollback and device validation.
