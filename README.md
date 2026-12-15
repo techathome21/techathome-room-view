@@ -2,7 +2,7 @@
 
 ![Tech@Home](assets/logo.png)
 
-**Release candidate / Candidato a release:** `1.0.0-rc.2`
+**Stable release / Release estável:** `1.0.0`
 
 Vista adaptativa Quiet Luxury para uma área do Home Assistant. Descobre iluminação, estores, climatização, temperatura e humidade através dos registos nativos, sem IDs de clientes no código. Independent of the classic Tech@Home Room Card; both resources may remain installed.
 

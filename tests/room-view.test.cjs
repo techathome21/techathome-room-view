@@ -48,5 +48,5 @@ test('covers lighting, covers, climate, metrics and unavailable states', () => {
 test('production metadata contains no LAB description', () => {
   const {cards}=load();
   assert.equal(cards[0].description.includes('LAB'),false);
-  assert.ok(cards[0].description.includes('1.0.0-rc.2'));
+  assert.ok(cards[0].description.includes('1.0.0'));
 });
