@@ -2,7 +2,7 @@
 
 ![Tech@Home](assets/logo.png)
 
-**Release candidate / Candidato a release:** `1.0.0-rc.1`
+**Release candidate / Candidato a release:** `1.0.0-rc.2`
 
 Vista adaptativa Quiet Luxury para uma área do Home Assistant. Descobre iluminação, estores, climatização, temperatura e humidade através dos registos nativos, sem IDs de clientes no código. Independent of the classic Tech@Home Room Card; both resources may remain installed.
 
@@ -46,4 +46,4 @@ Related: [Home Card](https://github.com/techathome21/techathome-home-card), [cla
 
 ## Licença / License
 
-Ver [LICENSE](LICENSE). A licença herdada não é OSI; a compatibilidade com a validação oficial HACS permanece um gate do proprietário.
+MIT — ver [LICENSE](LICENSE). SPDX-License-Identifier: `MIT`.
